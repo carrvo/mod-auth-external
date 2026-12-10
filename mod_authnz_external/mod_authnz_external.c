@@ -64,6 +64,11 @@
 /* Default authentication method - "pipe", "environment" or "checkpass" */
 #define DEFAULT_METHOD "pipe"
 
+/* Valid states for the GroupExternalAuthNCheck directive */
+#define AuthNCheckOn 1
+#define AuthNCheckSkip 0
+#define AuthNCheckRetry 2
+
 /*
  * Structure for the module itself.  The actual definition of this structure
  * is at the end of the file.
@@ -247,6 +252,28 @@ static const char *append_array_slot(cmd_parms *cmd, void *struct_ptr,
 	return NULL;
 }
 
+/* Handler for an GroupExternalAuthNCheck directive */
+static const char *set_authnz_external_authn_check(cmd_parms *cmd, void *struct_ptr,
+	const char *arg)
+{
+	authnz_external_dir_config_rec *dir = (authnz_external_dir_config_rec *) struct_ptr;
+
+	if (dir) {
+		if (!strcasecmp(arg, "on"))
+			dir->authncheck = AuthNCheckOn;
+		if (!strcasecmp(arg, "off"))
+			dir->authncheck = AuthNCheckSkip;
+		if (!strcasecmp(arg, "skip"))
+			dir->authncheck = AuthNCheckSkip;
+		if (!strcasecmp(arg, "retry"))
+			dir->authncheck = AuthNCheckRetry;
+		else
+			dir->authncheck = AuthNCheckOn;
+	}
+
+	return NULL;
+}
+
 
 /* Config file directives for this module */
 static const command_rec authnz_external_cmds[] =
@@ -334,12 +361,19 @@ static const command_rec authnz_external_cmds[] =
 		"to the next module (if no subsequent module finds a user then "
 		"the final respond will be HTTP 401). Set to 0 to disable."),
 
-	AP_INIT_FLAG("GroupExternalAuthNCheck",
-	ap_set_flag_slot,
+	AP_INIT_TAKE1("GroupExternalAuthNCheck",
+	set_authnz_external_authn_check,
 	(void *)APR_OFFSETOF(authnz_external_dir_config_rec, authncheck),
 	OR_AUTHCFG,
-	"Set to 'off' if group authenticator should skip checking whether "
-		"user is validly authenticated"),
+	"Set according to the behaviour the group authenticator will exhibit when "
+		"no Basic Auth user has been provided. The options are "
+		"'Skip' (or 'Off' for backwards compatibility) if group authenticator "
+		"should skip checking whether user is validly authenticated "
+		"and respond only with 403 Forbidden; "
+		"'Retry' if group authenticator should skip checking whether user is "
+		"validly authenticated and respond with 401 Unauthorized (no user) or "
+		"403 Forbidden (invalid user); "
+		"'On' (default) to check whether user has valid authentication"),
 
 	{ NULL }
 };
@@ -687,7 +721,7 @@ static authz_status externalgroup_check_authorization(request_rec *r,
 		r->user, r->uri, code);
 
         // Revisit whether there was an authenticated user so that we can flag Apache appropriately
-        if (r->user == "") return AUTHZ_DENIED_NO_USER;
+        if (dir->authncheck == AuthNCheckRetry && r->user == "") return AUTHZ_DENIED_NO_USER;
 
 	return AUTHZ_DENIED;
 }
